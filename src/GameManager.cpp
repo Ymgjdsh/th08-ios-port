@@ -1,4 +1,8 @@
 #include "th_pch.h"
+#ifdef TH08_IOS
+#include "modern/netplay/IosNetplay.hpp"
+#include "modern/ios/IosPractice.hpp"
+#endif
 
 #include "GameManager.hpp"
 #include "AnmManager.hpp"
@@ -333,6 +337,18 @@ void GameManager::CollectExtend()
 #pragma var_order(checksum, antiTamperIdx, value, stageIdx, stage, musicIdx, clockTime, anmManager)
 ChainCallbackResult GameManager::OnUpdate(GameManager *gameManager)
 {
+#ifdef TH08_IOS
+    if (practice::IsActive() && practice::IsOpen())
+        return CHAIN_CALLBACK_RESULT_BREAK;
+    if (netplay::IsActive() && !netplay::HasSimulationStep())
+    {
+        // Keep the loader's progress counter moving without allowing this
+        // process to run a gameplay tick before both peers are ready. The
+        // worker can finish after Supervisor checked its state this frame.
+        if (gameManager->unk38 == 1) ++gameManager->unk3c;
+        return CHAIN_CALLBACK_RESULT_BREAK;
+    }
+#endif
     i32 checksum;
     AnmManager *anmManager;
     i8 clockTime;
@@ -765,6 +781,10 @@ ZunResult GameManager::AddedCallback(GameManager *gameManager)
     {
         gameManager->flags.unk5_6 = 1;
     }
+#ifdef TH08_IOS
+    if (netplay::IsActive())
+        netplay::BeginStage();
+#endif
     g_Supervisor.ThreadStart((LPTHREAD_START_ROUTINE)GameManager::GameplaySetupThread, NULL);
     return ZUN_SUCCESS;
 }
@@ -834,6 +854,10 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
             gameManager->globals = NULL;
         }
 
+#ifdef TH08_IOS
+        if (netplay::IsActive())
+            g_Rng.SetSeed(netplay::Seed());
+#endif
         size = g_Rng.GetRandomU32InRange(0xffff) + 16;
         allocation = malloc(size);
 #ifdef TH08_IOS
@@ -851,6 +875,13 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
         gameManager->globals = newGlobals;
         GameManager::InitializeAntiTamper();
         *gameManager->cfg = g_Supervisor.cfg;
+#ifdef TH08_IOS
+        if (netplay::IsActive())
+        {
+            gameManager->cfg->lifeCount = 2;
+            gameManager->cfg->slowMode = 0;
+        }
+#endif
 #ifndef TH08_IOS
         allocation = reinterpret_cast<void *>(gameManager->unk0x0);
 #endif
@@ -871,7 +902,11 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
         if (g_GameManager.flags.isPracticeMode)
             CFG_BYTE(gameManager, 0x1c) = 8;
 
-        if (Player::RegisterChain(0))
+        if (Player::RegisterChain(0)
+#ifdef TH08_IOS
+            || (netplay::IsActive() && Player::RegisterSecondPlayerChain())
+#endif
+            )
         {
             if (g_Supervisor.subthreadCloseRequestActive)
                 goto thread_done;
@@ -979,7 +1014,11 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
         gameManager->UpdateAntiTamper();
         GLOBAL_F32(gameManager, 0x88) = 0.0f;
         gameManager->UpdateAntiTamper();
-        if (Player::RegisterChain(0))
+        if (Player::RegisterChain(0)
+#ifdef TH08_IOS
+            || (netplay::IsActive() && Player::RegisterSecondPlayerChain())
+#endif
+            )
         {
             if (g_Supervisor.subthreadCloseRequestActive)
                 goto thread_done;
@@ -1049,6 +1088,9 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
         }
     }
 
+#ifdef TH08_IOS
+    practice::ApplyStartingValues();
+#endif
     if (g_GameManager.flags.isReplay)
     {
         gameManager->InitRankParams();
@@ -1266,6 +1308,9 @@ void __fastcall GameManager::GameplaySetupThread(void *unused)
 #endif
     g_Supervisor.unk16c = 0;
     g_ScreenEffectCounter = 2;
+#ifdef TH08_IOS
+    netplay::MarkStageLoaded();
+#endif
     goto thread_done;
 
 setup_error:

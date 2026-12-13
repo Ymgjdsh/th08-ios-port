@@ -12,6 +12,8 @@
 #ifdef TH08_IOS
 #include "modern/ios/ios_touch.hpp"
 #include "modern/ios/ios_localization.hpp"
+#include "modern/ios/IosPractice.hpp"
+#include "modern/netplay/IosNetplay.hpp"
 #endif
 
 #include <direct.h>
@@ -342,6 +344,34 @@ ChainCallbackResult TitleScreen::OnUpdate(TitleScreen *titleScreen)
             return CHAIN_CALLBACK_RESULT_CONTINUE;
         }
     }
+
+#ifdef TH08_IOS
+    if (IosReadyStartMenuCursor() >= 0)
+    {
+        if (practice::IsOpen())
+            return CHAIN_CALLBACK_RESULT_CONTINUE;
+        if (practice::StartPending())
+            return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
+        netplay::CheckSimulatorMatch();
+        u8 team, difficulty;
+        if (netplay::TakeStart(&team, &difficulty))
+        {
+            g_GameManager.flags.isDemoMode = FALSE;
+            g_GameManager.flags.isPracticeMode = FALSE;
+            g_GameManager.flags.isSpellPractice = FALSE;
+            g_GameManager.shotType = team;
+            g_GameManager.fullShotType = 0;
+            g_GameManager.difficulty = difficulty;
+            g_GameManager.currentStage = STAGE1;
+            g_GameManager.SetIsReplayWeird(FALSE);
+            g_Supervisor.StopAudio();
+            g_Supervisor.curState = SupervisorState_GameManager;
+            return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
+        }
+        if (netplay::IsInRoom() || netplay::IsLobbyOpen())
+            return CHAIN_CALLBACK_RESULT_CONTINUE;
+    }
+#endif
 
     switch (titleScreen->currentScreen)
     {

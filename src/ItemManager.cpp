@@ -308,6 +308,29 @@ moveItem:
             item->startPositionOrVelocity.y = 3.0f;
 
 pickup:
+#ifdef TH08_IOS
+        if (item->state != ITEM_STATE_UNK3 && IsOnlinePlayerPresent(&g_Player2) &&
+            &NearestOnlinePlayer(item->currentPosition) == &g_Player2 &&
+            g_Player2.CalcItemBoxCollision(&item->currentPosition, &itemBox))
+        {
+            switch (item->itemType)
+            {
+            case ITEM_POWER_SMALL: GrantOnlinePlayerPickup(&g_Player2, 1, 0, 0); break;
+            case ITEM_POWER_BIG: GrantOnlinePlayerPickup(&g_Player2, 8, 0, 0); break;
+            case ITEM_POWER_FULL: GrantOnlinePlayerPickup(&g_Player2, 128, 0, 0); break;
+            case ITEM_BOMB: GrantOnlinePlayerPickup(&g_Player2, 0, 1, 0); break;
+            case ITEM_EXTEND: GrantOnlinePlayerPickup(&g_Player2, 0, 0, 1); break;
+            case ITEM_POINT: item->CollectPoint(); break;
+            case ITEM_POINT_SMALL: item->CollectPointSmall(); break;
+            case ITEM_TIME: item->CollectTimeOrb(); break;
+            default: g_GameManager.AddScore(100); break;
+            }
+            if (soundIndex <= SOUND_ITEM) soundIndex = SOUND_ITEM;
+            item->Delete();
+            item = item->next;
+            continue;
+        }
+#endif
         if (item->state != ITEM_STATE_UNK3 && g_Player.CalcItemBoxCollision(&item->currentPosition, &itemBox))
         {
             g_ReplayManager->flags |= 0x40;

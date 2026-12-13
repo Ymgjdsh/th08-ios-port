@@ -24,6 +24,7 @@
 #include "TitleScreen.hpp"
 #include "modern/ios/ios_localization.hpp"
 #include "modern/ios/ios_touch.hpp"
+#include "modern/netplay/IosNetplay.hpp"
 #endif
 #include <d3dx8.h>
 #include <direct.h>
@@ -522,7 +523,17 @@ RenderResult GameWindow::Render()
             g_AnmManager->ClearVertexBuffer();
             g_Supervisor.fogState = FOG_UNSET;
             g_Supervisor.DisableFog();
+#ifdef TH08_IOS
+            // The two displays can render different numbers of times around
+            // a network stall. Keep presentation out of the lockstep RNG.
+            const bool isolateDrawRng = netplay::IsActive() && !g_Supervisor.IsSubthreadRunning();
+            Rng simulationRng;
+            if (isolateDrawRng) simulationRng = g_Rng;
+#endif
             g_Chain.RunDrawChain();
+#ifdef TH08_IOS
+            if (isolateDrawRng) g_Rng = simulationRng;
+#endif
             g_AnmManager->FlushVertexBuffer();
             g_Supervisor.d3dDevice->SetTexture(0, NULL);
             g_Supervisor.d3dDevice->EndScene();

@@ -29,6 +29,8 @@
     <key>UISupportedInterfaceOrientations~ipad</key>
     <array><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>与附近设备或局域网内的玩家进行双人游戏。</string>
+    <key>NSBonjourServices</key><array><string>_th08-lan._udp</string><string>_th08-nearby._tcp</string></array>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
 </dict>

@@ -42,6 +42,16 @@ struct Enemy;
 
 extern Gui g_Gui;
 extern Player g_Player;
+
+static i32 DamageFromPlayers(Float3 *position, Float3 *size, i32 *hitAccumulator, i32 *bombHit)
+{
+    i32 damage = g_Player.FUN_00451670(position, size, hitAccumulator, bombHit);
+#ifdef TH08_IOS
+    if (IsOnlinePlayerPresent(&g_Player2))
+        damage += g_Player2.FUN_00451670(position, size, hitAccumulator, bombHit);
+#endif
+    return damage;
+}
 extern GameManager g_GameManager;
 extern AnmManager *g_AnmManager;
 extern Spellcard g_Spellcard;
@@ -898,7 +908,7 @@ i32 EnemyManagerUpdateOverlay::OnUpdate()
                 if (!g_Spellcard.IsActive() || !reinterpret_cast<EclOperands::TargetEnemyHelpersOverlay *>(enemy)->HasAttachedEnemy() ||
                     !*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_Player) + 0xFDC))
                 {
-                    damage = g_Player.FUN_00451670(
+                    damage = DamageFromPlayers(
                         reinterpret_cast<Float3 *>(enemy->raw + 0x2D88), reinterpret_cast<Float3 *>(enemy->raw + 0x2D70), reinterpret_cast<i32 *>(enemy->raw + 0x2E10), &bombHit);
                 }
                 else
@@ -908,7 +918,7 @@ i32 EnemyManagerUpdateOverlay::OnUpdate()
 
                 if (reinterpret_cast<D3DXVECTOR3 *>(enemy->raw + 0x2D7C)->x > 0.0f)
                 {
-                    extraDamage = g_Player.FUN_00451670(
+                    extraDamage = DamageFromPlayers(
                         reinterpret_cast<Float3 *>(enemy->raw + 0x2D88), reinterpret_cast<Float3 *>(enemy->raw + 0x2D7C), reinterpret_cast<i32 *>(enemy->raw + 0x2E10), &bombHit);
                     if (!bombHit)
                     {

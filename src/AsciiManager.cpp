@@ -13,6 +13,7 @@
 #include "ResultScreen.hpp"
 #ifdef TH08_IOS
 #include "modern/ios/ios_touch.hpp"
+#include "modern/ios/IosPractice.hpp"
 #endif
 
 namespace th08
@@ -907,7 +908,12 @@ i32 PauseMenu::OnUpdate()
         this->numFrames = 0;
     }
 
-    if (!g_GameManager.IsReplay() && WAS_PRESSED(TH_BUTTON_RESET) && this->curState != PAUSE_MENU_STATE_EXIT_TO_TITLE)
+    const bool restartRequested = WAS_PRESSED(TH_BUTTON_RESET)
+#ifdef TH08_IOS
+        || practice::TakeQuickRestart()
+#endif
+        ;
+    if (!g_GameManager.IsReplay() && restartRequested && this->curState != PAUSE_MENU_STATE_EXIT_TO_TITLE)
     {
         g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
 
@@ -1623,6 +1629,10 @@ selected_no:
             g_GameManager.globals->pointItemsCollected = 0;
 
             g_GameManager.SetPower(0);
+#ifdef TH08_IOS
+            if (IsOnlinePlayerPresent(&g_Player2) || g_Player2.calcChain != NULL)
+                ResetOnlinePlayersAfterContinue();
+#endif
 
             g_GameManager.globals->pointItemExtendsSoFar = 0;
             g_GameManager.globals->nextPointItemExtendThreshold = 100;

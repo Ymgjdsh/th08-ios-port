@@ -11,6 +11,7 @@
 #include "i18n.hpp"
 #ifdef TH08_IOS
 #include "modern/ios/ios_localization.hpp"
+#include "modern/ios/IosPractice.hpp"
 #endif
 
 #include <direct.h>
@@ -3235,6 +3236,9 @@ ZunResult ResultScreen::DeletedCallback(ResultScreen *result)
 
     if (result->scoreDat)
     {
+#ifdef TH08_IOS
+        if (!practice::IsActive())
+#endif
         ResultScreen::WriteScore(result);
         ScoreDat::ReleaseScore(result->scoreDat);
     }

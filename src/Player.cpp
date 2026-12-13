@@ -17,6 +17,7 @@
 #include "utils.hpp"
 #ifdef TH08_IOS
 #include "modern/ios/ios_touch.hpp"
+#include "modern/netplay/IosNetplay.hpp"
 #endif
 
 namespace th08
@@ -26,6 +27,187 @@ namespace th08
 // far before the main Player implementation that begins at 0x00449CA0. Its
 // production definitions live in PlayerBomb.cpp.
 DIFFABLE_STATIC(Player, g_Player);
+#ifdef TH08_IOS
+Player g_Player2;
+static int g_SecondPlayerLives, g_SecondPlayerBombs, g_SecondPlayerPower;
+static int g_SecondPlayerGauge;
+static bool g_SecondPlayerOut, g_FirstPlayerOut;
+
+ZunResult Player::RegisterSecondPlayerChain()
+{
+    if (IsResourceReloadEnabled())
+    {
+        g_SecondPlayerLives = 2;
+        g_SecondPlayerPower = 0;
+        g_SecondPlayerGauge = 0;
+    }
+    g_SecondPlayerOut = g_FirstPlayerOut = false;
+    return RegisterPlayerChain(&g_Player2, 0);
+}
+#endif
+
+static bool IsSecondPlayer(const Player *player)
+{
+#ifdef TH08_IOS
+    return player == &g_Player2;
+#else
+    (void)player;
+    return false;
+#endif
+}
+
+static u32 PlayerTeam(const Player *player)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+        return netplay::TeamForPlayer(player);
+#else
+    (void)player;
+#endif
+    return g_GameManager.shotType;
+}
+
+static int PlayerAnmSlot(const Player *player)
+{
+    return IsSecondPlayer(player) && PlayerTeam(player) != g_GameManager.shotType ? 25 : 5;
+}
+
+static i32 PlayerLives(const Player *player)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+        return g_SecondPlayerLives;
+#endif
+    return g_GameManager.GetLives();
+}
+
+static void AddPlayerLives(const Player *player, i32 amount)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        g_SecondPlayerLives += amount;
+        return;
+    }
+#endif
+    g_GameManager.AddLives(amount);
+}
+
+static i32 PlayerBombs(const Player *player)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+        return g_SecondPlayerBombs;
+#endif
+    return g_GameManager.GetBombsRemaining();
+}
+
+static void SetPlayerBombs(const Player *player, i32 value)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        g_SecondPlayerBombs = value;
+        return;
+    }
+#endif
+    g_GameManager.SetBombCount(value);
+}
+
+static i32 PlayerPower(const Player *player)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+        return g_SecondPlayerPower;
+#endif
+    return g_GameManager.GetPower();
+}
+
+static void SetPlayerPower(const Player *player, i32 value)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        g_SecondPlayerPower = value;
+        return;
+    }
+#endif
+    g_GameManager.SetPower(value);
+}
+
+static void AddPlayerPower(const Player *player, i32 amount)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        g_SecondPlayerPower += amount;
+        if (g_SecondPlayerPower > 128) g_SecondPlayerPower = 128;
+        if (g_SecondPlayerPower < 0) g_SecondPlayerPower = 0;
+        return;
+    }
+#endif
+    g_GameManager.AddPower(amount);
+}
+
+static bool PlayerGaugeAt(const Player *player, i32 threshold, bool youkai)
+{
+    i32 gauge = g_GameManager.GetYoukaiGauge();
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player)) gauge = g_SecondPlayerGauge;
+#endif
+    return youkai ? gauge >= threshold : gauge <= threshold;
+}
+
+static void AddPlayerGauge(const Player *player, i32 amount, i32 force)
+{
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        g_SecondPlayerGauge += amount;
+        if (g_SecondPlayerGauge > 10000) g_SecondPlayerGauge = 10000;
+        if (g_SecondPlayerGauge < -10000) g_SecondPlayerGauge = -10000;
+        return;
+    }
+#endif
+    g_GameManager.AddToYoukaiGauge(amount, force);
+}
+
+#ifdef TH08_IOS
+bool IsOnlinePlayerPresent(const Player *player)
+{
+    if (!netplay::IsActive())
+        return player == &g_Player;
+    return player == &g_Player2 ? !g_SecondPlayerOut : !g_FirstPlayerOut;
+}
+
+void ResetOnlinePlayersAfterContinue()
+{
+    g_FirstPlayerOut = g_SecondPlayerOut = false;
+    g_SecondPlayerLives = 2;
+    g_SecondPlayerPower = g_GameManager.GetPower();
+    if (g_Player2.GetPrimaryShtFile() != NULL)
+        g_SecondPlayerBombs = static_cast<i32>(
+            *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(g_Player2.GetPrimaryShtFile()) + 4));
+}
+
+void GrantOnlinePlayerPickup(Player *player, i32 power, i32 bombs, i32 lives)
+{
+    if (power) AddPlayerPower(player, power);
+    if (bombs && PlayerBombs(player) < 8) SetPlayerBombs(player, PlayerBombs(player) + bombs);
+    if (lives && PlayerLives(player) < 8) AddPlayerLives(player, lives);
+}
+
+Player &NearestOnlinePlayer(const Float3 &position)
+{
+    if (!netplay::IsActive() || !IsOnlinePlayerPresent(&g_Player2))
+        return g_Player;
+    if (!IsOnlinePlayerPresent(&g_Player))
+        return g_Player2;
+    const f32 x1 = g_Player.position.x - position.x, y1 = g_Player.position.y - position.y;
+    const f32 x2 = g_Player2.position.x - position.x, y2 = g_Player2.position.y - position.y;
+    return x2 * x2 + y2 * y2 < x1 * x1 + y1 * y1 ? g_Player2 : g_Player;
+}
+#endif
 #if defined(TH08_MODERN_WEB) || defined(TH08_MODERN_IOS)
 i32 &g_PlayerNormalBombCount = g_GameManager.unk3DBA0;
 i32 &g_PlayerDeathbombCount = g_GameManager.unk3DBA4;
@@ -276,6 +458,16 @@ static i16 GetPlayerLaserTrailSegmentCount(PlayerShot *shot)
 
 extern u16 g_GuiMessageInputCurrent;
 extern u16 g_GuiMessageInputPrevious;
+static u16 PlayerInput(const Player *player, bool previous = false)
+{
+#ifdef TH08_IOS
+    if (netplay::IsActive())
+        return netplay::PlayerButtons(player, previous);
+#else
+    (void)player;
+#endif
+    return previous ? g_GuiMessageInputPrevious : g_GuiMessageInputCurrent;
+}
 
 ZunBool IsResourceReloadDisabled();
 void __fastcall PlayerBuildAabb(Float3 *topLeft, Float3 *bottomRight,
@@ -371,6 +563,9 @@ hit:
 #pragma var_order(boundsMax, boundsMin)
 i32 Player::FUN_0044a230(Float3 *position, Float3 *size)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(this)) return 0;
+#endif
     Float3 boundsMin;
     Float3 boundsMax;
 
@@ -428,6 +623,9 @@ i32 Player::FUN_0044a360(Float3 *position, Float3 *size)
 #pragma var_order(boundsMax, boundsMin)
 i32 Player::FUN_0044a470(Float3 *position, Float3 *size)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(this)) return 0;
+#endif
     Float3 boundsMin;
     Float3 boundsMax;
 
@@ -457,6 +655,9 @@ i32 Player::FUN_0044a470(Float3 *position, Float3 *size)
 #pragma var_order(itemMax, itemMin)
 u32 Player::CalcItemBoxCollision(Float3 *position, Float3 *size)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(this)) return 0;
+#endif
     Float3 itemMin;
     Float3 itemMax;
 
@@ -478,6 +679,11 @@ u32 Player::CalcItemBoxCollision(Float3 *position, Float3 *size)
 #pragma var_order(playerMin, incomingMax, incomingMin, playerMax)
 u32 Player::CalcLaserHitbox(Float3 *position, Float3 *size, Float3 *origin, f32 angle, i32 graze)
 {
+#ifdef TH08_IOS
+    if (this == &g_Player && IsOnlinePlayerPresent(&g_Player2))
+        g_Player2.CalcLaserHitbox(position, size, origin, angle, graze);
+    if (!IsOnlinePlayerPresent(this)) return 0;
+#endif
     Float3 incomingMin;
     Float3 incomingMax;
     Float3 playerMin;
@@ -542,11 +748,11 @@ void Player::FUN_0044a930(Float3 *position, i32 suppressExtraItems)
     i32 gaugeGain;
     i32 score;
 
-    if (g_Player.bombState.frameStop == 0)
+    if (this->bombState.frameStop == 0)
     {
-        gaugeGain = g_GameManager.GaugeIsExtremelyHuman()
+        gaugeGain = PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanEffectsThreshold, false)
                         ? 3
-                        : (g_GameManager.GaugeIsModeratelyHuman() ? 2 : 1);
+                        : (PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanTintThreshold, false) ? 2 : 1);
 
         if (g_GameManager.globals->grazeInStage < 99999)
             g_GameManager.globals->grazeInStage += gaugeGain;
@@ -560,14 +766,14 @@ void Player::FUN_0044a930(Float3 *position, i32 suppressExtraItems)
     g_Gui.flags.grazeDisplayUpdateFrames = 2;
     g_SoundPlayer.PlaySoundPositionedByIdx(static_cast<SoundIdx>(30), position->x);
 
-    score = g_GameManager.GaugeIsModeratelyYoukai() ? 4000 : 2000;
+    score = PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiTintThreshold, true) ? 4000 : 2000;
     g_GameManager.AddScore(score);
     if (this->IsYoukai())
-        g_GameManager.AddToYoukaiGauge(100, 0);
+        AddPlayerGauge(this, 100, 0);
 
-    if (!g_GameManager.IsSoloHuman() || g_GameManager.shotType == 10)
+    if (!g_GameManager.IsSoloHuman() || PlayerTeam(this) == 10)
     {
-        if (g_EnemyManager.FUN_0042f1f0() && g_GameManager.GaugeIsExtremelyYoukai())
+        if (g_EnemyManager.FUN_0042f1f0() && PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiEffectsThreshold, true))
         {
             g_ItemManager.SpawnItem(position, ITEM_TIME2, 1);
             if (!suppressExtraItems && g_Spellcard.IsActive())
@@ -589,7 +795,7 @@ void Player::Die()
     AnmVm *effectVm;
 
 #ifdef TH08_IOS
-    if (modern::ios::IsDeveloperInvincible())
+    if (!netplay::IsActive() && modern::ios::IsDeveloperInvincible())
     {
         // Collision entry points randomize the integrity values immediately
         // before calling Die(). Restore a valid checksum even though the
@@ -614,10 +820,10 @@ void Player::Die()
     else
     {
         g_GameManager.SetYoukaiGauge(0);
-        if (g_GameManager.GetBombsRemaining() >= 1)
+        if (PlayerBombs(this) >= 1)
         {
             *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) =
-                g_GameManager.GetBombsRemaining() * 6;
+                PlayerBombs(this) * 6;
             if (g_GameManager.GetTimeOrbs() >= g_GameManager.GetLastSpellTimeOrbThreshold())
                 *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) += 7;
             if (*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) > 15)
@@ -631,8 +837,8 @@ void Player::Die()
                     *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) = 30;
             }
 
-            if (g_GameManager.shotType == 0 || g_GameManager.shotType == 4 ||
-                g_GameManager.shotType == 5)
+            if (PlayerTeam(this) == 0 || PlayerTeam(this) == 4 ||
+                PlayerTeam(this) == 5)
             {
                 *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) *= 9;
                 *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) /= 5;
@@ -685,19 +891,19 @@ void Player::Die()
     // has been prepared, but before committing the miss effect, replay flag,
     // and hit sound. A successful Bomb must be indistinguishable from a
     // manual deathbomb rather than a hit that was repaired afterwards.
-    if (modern::ios::IsAutoBombEnabled() &&
-        g_GameManager.GetBombsRemaining() > 0 &&
+    if (!netplay::IsActive() && modern::ios::IsAutoBombEnabled() &&
+        PlayerBombs(this) > 0 &&
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) != 0)
     {
         const u16 savedCurrentInput = g_GuiMessageInputCurrent;
         const u16 savedPreviousInput = g_GuiMessageInputPrevious;
-        const i32 bombsBefore = g_GameManager.GetBombsRemaining();
+        const i32 bombsBefore = PlayerBombs(this);
         g_GuiMessageInputCurrent |= TH_BUTTON_BOMB;
         g_GuiMessageInputPrevious &= static_cast<u16>(~TH_BUTTON_BOMB);
         this->FUN_0044c650();
         g_GuiMessageInputCurrent = savedCurrentInput;
         g_GuiMessageInputPrevious = savedPreviousInput;
-        if (g_GameManager.GetBombsRemaining() < bombsBefore)
+        if (PlayerBombs(this) < bombsBefore)
         {
             modern::LogStartup("touch/auto-bomb: accepted before miss feedback");
             g_ItemManager.CancelAutoCollect();
@@ -737,34 +943,34 @@ i32 Player::FUN_0044aec0()
     verticalSpeed = 0.0f;
     oldDirection = *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98);
 
-    if ((g_GuiMessageInputCurrent & 0x50) == 0x50)
+    if ((PlayerInput(this) & 0x50) == 0x50)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 5;
-    else if ((g_GuiMessageInputCurrent & 0x60) == 0x60)
+    else if ((PlayerInput(this) & 0x60) == 0x60)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 7;
-    else if ((g_GuiMessageInputCurrent & 0x90) == 0x90)
+    else if ((PlayerInput(this) & 0x90) == 0x90)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 6;
-    else if ((g_GuiMessageInputCurrent & 0xA0) == 0xA0)
+    else if ((PlayerInput(this) & 0xA0) == 0xA0)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 8;
-    else if ((g_GuiMessageInputCurrent & 0x20) != 0)
+    else if ((PlayerInput(this) & 0x20) != 0)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 2;
-    else if ((g_GuiMessageInputCurrent & 0x10) != 0)
+    else if ((PlayerInput(this) & 0x10) != 0)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 1;
-    else if ((g_GuiMessageInputCurrent & 0x40) != 0)
+    else if ((PlayerInput(this) & 0x40) != 0)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 3;
-    else if ((g_GuiMessageInputCurrent & 0x80) != 0)
+    else if ((PlayerInput(this) & 0x80) != 0)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 4;
     else
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A98) = 0;
 
     focus = *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFDC)
                 ? (*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) & 1)
-                : (g_GuiMessageInputCurrent & 4);
+                : (PlayerInput(this) & 4);
 
     if (focus)
     {
         if (*reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) != 1)
         {
-            if (g_GameManager.shotType <= 3)
+            if (PlayerTeam(this) <= 3)
             {
                 option = reinterpret_cast<u8 *>(this) + 0x40C;
                 for (optionIndex = 0; optionIndex < 4; optionIndex++, option += 0x2F4)
@@ -772,10 +978,10 @@ i32 Player::FUN_0044aec0()
                     memset(option, 0, 0x2F4);
                     SetPlayerOptionCallback(
                         option, 0x2EC,
-                        g_PlayerOptionUpdateCallbacks[g_GameManager.shotType].callbacks[optionIndex]);
+                        g_PlayerOptionUpdateCallbacks[PlayerTeam(this)].callbacks[optionIndex]);
                     SetPlayerOptionCallback(
                         option, 0x2F0,
-                        g_PlayerOptionRenderCallbacks[g_GameManager.shotType].callbacks[optionIndex]);
+                        g_PlayerOptionRenderCallbacks[PlayerTeam(this)].callbacks[optionIndex]);
                     if (GetPlayerOptionCallback(option, 0x2EC) != NULL)
                     {
                         *reinterpret_cast<i32 *>(option + 0x2C8) = 1;
@@ -789,7 +995,7 @@ i32 Player::FUN_0044aec0()
                 }
             }
 
-            if (g_GameManager.shotType < 4)
+            if (PlayerTeam(this) < 4)
             {
                 ResolvePlayerAnmFile(this)->SetAndExecuteScriptIdx(
                     reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(this) + 0x10), 5);
@@ -820,7 +1026,7 @@ i32 Player::FUN_0044aec0()
         if (*reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) != 0)
         {
             option2 = reinterpret_cast<u8 *>(this) + 0x40C;
-            if (g_GameManager.shotType < 3)
+            if (PlayerTeam(this) < 3)
             {
                 for (optionExitIndex = 0; optionExitIndex < 4; optionExitIndex++, option2 += 0x2F4)
                 {
@@ -832,7 +1038,7 @@ i32 Player::FUN_0044aec0()
                     }
                 }
             }
-            else if (g_GameManager.shotType == 3)
+            else if (PlayerTeam(this) == 3)
             {
                 for (route3Index = 0; route3Index < 2; route3Index++, option2 += 0x2F4)
                 {
@@ -855,7 +1061,7 @@ i32 Player::FUN_0044aec0()
                     *reinterpret_cast<Float3 *>(reinterpret_cast<u8 *>(this) + 0x2CC + historyInitIndex * 12) = this->position;
             }
 
-            if (g_GameManager.shotType < 4)
+            if (PlayerTeam(this) < 4)
             {
                 ResolvePlayerAnmFile(this)->SetAndExecuteScriptIdx(
                     reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(this) + 0x10), 0);
@@ -878,9 +1084,9 @@ i32 Player::FUN_0044aec0()
         *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) = 0;
     }
 
-    if (g_GameManager.shotType >= 4)
+    if (PlayerTeam(this) >= 4)
     {
-        if ((g_GameManager.shotType & 1) != 0)
+        if ((PlayerTeam(this) & 1) != 0)
             *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 5) = 1;
         else
             *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 5) = 0;
@@ -928,7 +1134,8 @@ i32 Player::FUN_0044aec0()
     // drag gesture overwrite the recorded player position while a replay is
     // running; menu/cancel input is handled separately by GameManager.
     if (!g_GameManager.flags.isReplay &&
-        modern::ios::ConsumeDragDelta(&touchDeltaX, &touchDeltaY))
+        (netplay::IsActive() ? netplay::PlayerDrag(this, &touchDeltaX, &touchDeltaY) :
+                              modern::ios::ConsumeDragDelta(&touchDeltaX, &touchDeltaY)))
     {
         const f32 timeScale = g_EclGameTimeScale != 0.0f ? g_EclGameTimeScale : 1.0f;
         horizontalSpeed = touchDeltaX / timeScale;
@@ -939,7 +1146,7 @@ i32 Player::FUN_0044aec0()
 #define SET_PLAYER_SCRIPT(idx) \
     (ResolvePlayerAnmFile(this)->SetAndExecuteScriptIdx( \
         reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(this) + 0x10), (idx)))
-    if (g_GameManager.shotType < 4)
+    if (PlayerTeam(this) < 4)
     {
         if (*reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) == 0)
         {
@@ -966,7 +1173,7 @@ i32 Player::FUN_0044aec0()
     }
     else
     {
-        if ((g_GameManager.shotType & 1) != 0)
+        if ((PlayerTeam(this) & 1) != 0)
         {
             if (horizontalSpeed < 0.0f && *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(this) + 0xE2A9C) >= 0.0f)
                 SET_PLAYER_SCRIPT(6);
@@ -1035,7 +1242,7 @@ i32 Player::FUN_0044aec0()
         }
     }
 
-    if ((g_GuiMessageInputCurrent & 1) != 0 && !g_Gui.IsDialogPresent() && !g_GameManager.IsTampered())
+    if ((PlayerInput(this) & 1) != 0 && !g_Gui.IsDialogPresent() && !g_GameManager.IsTampered())
         this->FUN_00451640();
 
     if (!g_Gui.IsDialogPresent() && *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 8) >= 30 &&
@@ -1053,7 +1260,7 @@ i32 Player::FUN_0044aec0()
                                        : (f32)*reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AE8) / 15.0f);
                 if (*reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) == 0)
                     gaugeDelta = -gaugeDelta;
-                g_GameManager.AddToYoukaiGauge((i32)((f32)gaugeDelta * g_EclGameTimeScale), 0);
+                AddPlayerGauge(this, (i32)((f32)gaugeDelta * g_EclGameTimeScale), 0);
                 (*reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AE8))++;
             }
         }
@@ -1069,13 +1276,13 @@ i32 Player::FUN_0044aec0()
                 }
                 else
                 {
-                    if (g_GameManager.GaugeIsExtremelyYoukai()) gaugeDelta = -5;
-                    else if (g_GameManager.GaugeIsModeratelyYoukai()) gaugeDelta = -3;
+                    if (PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiEffectsThreshold, true)) gaugeDelta = -5;
+                    else if (PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiTintThreshold, true)) gaugeDelta = -3;
                     else if (g_GameManager.GetYoukaiGauge() > 0) gaugeDelta = -2;
-                    else if (!g_GameManager.GaugeIsModeratelyHuman()) gaugeDelta = 2;
-                    else if (!g_GameManager.GaugeIsExtremelyHuman()) gaugeDelta = 3;
+                    else if (!PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanTintThreshold, false)) gaugeDelta = 2;
+                    else if (!PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanEffectsThreshold, false)) gaugeDelta = 3;
                     else gaugeDelta = 5;
-                    g_GameManager.AddToYoukaiGauge((i32)((f32)gaugeDelta * g_EclGameTimeScale), 0);
+                    AddPlayerGauge(this, (i32)((f32)gaugeDelta * g_EclGameTimeScale), 0);
                 }
             }
             else
@@ -1083,7 +1290,7 @@ i32 Player::FUN_0044aec0()
         }
     }
 
-    if ((g_GameManager.GaugeIsExtremelyHuman() || g_GameManager.GaugeIsExtremelyYoukai()) &&
+    if ((PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanEffectsThreshold, false) || PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiEffectsThreshold, true)) &&
         LegacyPointerGet<AnmVm>(this, 0xE2B24) == NULL)
     {
         LegacyPointerSet<AnmVm>(
@@ -1095,7 +1302,7 @@ i32 Player::FUN_0044aec0()
     {
         u8 *effect = reinterpret_cast<u8 *>(LegacyPointerGet<AnmVm>(this, 0xE2B24));
         *reinterpret_cast<Float3 *>(effect + 0x2A4) = this->position;
-        if (!g_GameManager.GaugeIsExtremelyHuman() && !g_GameManager.GaugeIsExtremelyYoukai())
+        if (!PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanEffectsThreshold, false) && !PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiEffectsThreshold, true))
         {
             *reinterpret_cast<u8 *>(effect + 0x350) = 0;
             LegacyPointerSet<AnmVm>(this, 0xE2B24, NULL);
@@ -1133,7 +1340,11 @@ f32 Player::FUN_0044c1b0(Float3 *position)
 // FUNCTION: th08 0x44c230
 ZunResult Player::RegisterChain(u32 playerType)
 {
-    Player *player = &g_Player;
+    return RegisterPlayerChain(&g_Player, playerType);
+}
+
+ZunResult Player::RegisterPlayerChain(Player *player, u32 playerType)
+{
     PlayerRawShtFile *secondaryShtFile;
     PlayerRawShtFile *primaryShtFile;
 
@@ -1175,6 +1386,10 @@ ZunResult Player::RegisterChain(u32 playerType)
 // FUNCTION: th08 0x44c390
 ChainCallbackResult Player::OnUpdate(Player *player)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(player))
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+#endif
     if (*reinterpret_cast<i8 *>(reinterpret_cast<u8 *>(&g_GameManager) + 0x2C) != 0)
     {
         if (LegacyPointerGet<u8>(player, 0xBE834) != NULL)
@@ -1218,7 +1433,7 @@ updateD180:
     player->FUN_00451150();
     player->FUN_00451500();
     player->FUN_0044d420();
-    if (!g_Gui.IsDialogPresent())
+    if (player == &g_Player && !g_Gui.IsDialogPresent())
     {
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_GameManager) + 0x3DE10) += 1;
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_GameManager) + 0x3DE14) += 1;
@@ -1327,24 +1542,24 @@ void Player::FUN_0044c650()
         if (*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) < 4)
         {
             if ((*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) & 1) != 0)
-                g_GameManager.AddToYoukaiGauge(26000 / *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE4), 1);
+                AddPlayerGauge(this, 26000 / *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE4), 1);
             else
-                g_GameManager.AddToYoukaiGauge(-26000 / *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE4), 1);
+                AddPlayerGauge(this, -26000 / *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE4), 1);
         }
         return;
     }
 
-    if ((g_GuiMessageInputCurrent & 2) != 0 && !g_GameManager.IsTampered() && !g_Gui.IsDialogPresent() &&
+    if ((PlayerInput(this) & 2) != 0 && !g_GameManager.IsTampered() && !g_Gui.IsDialogPresent() &&
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) != 0 &&
-        g_GameManager.GetBombsRemaining() > 0 &&
+        PlayerBombs(this) > 0 &&
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A6C) == 0)
     {
         if ((((*reinterpret_cast<u32 *>(&g_GameManager.flags) >> 7) & 3) != 0) ||
             (((*reinterpret_cast<u32 *>(&g_GameManager.flags) >> 14) & 1) != 0))
         {
-            if ((g_GuiMessageInputCurrent & 2) != 0)
+            if ((PlayerInput(this) & 2) != 0)
             {
-                if ((g_GuiMessageInputCurrent & 2) != (g_GuiMessageInputPrevious & 2))
+                if ((PlayerInput(this) & 2) != (PlayerInput(this, true) & 2))
                     g_SoundPlayer.PlaySoundByIdx(static_cast<SoundIdx>(41), 0);
             }
             goto done;
@@ -1379,20 +1594,20 @@ acceptBomb:
             *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) += 2;
             if (isForced)
             {
-                *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFEC) = g_GameManager.GetBombsRemaining();
-                g_GameManager.SetBombCount(0);
+                *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFEC) = PlayerBombs(this);
+                SetPlayerBombs(this, 0);
             }
             else
             {
-                if (g_GameManager.GetBombsRemaining() < 2)
+                if (PlayerBombs(this) < 2)
                 {
-                    *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFEC) = g_GameManager.GetBombsRemaining();
-                    g_GameManager.SetBombCount(0);
+                    *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFEC) = PlayerBombs(this);
+                    SetPlayerBombs(this, 0);
                 }
                 else
                 {
                     *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFEC) = 2;
-                    g_GameManager.AddToBombCount(-2);
+                    SetPlayerBombs(this, PlayerBombs(this) - 2);
                 }
             }
             ++g_PlayerDeathbombCount;
@@ -1400,7 +1615,7 @@ acceptBomb:
         else
         {
             ++g_PlayerNormalBombCount;
-            g_GameManager.AddToBombCount(-1);
+            SetPlayerBombs(this, PlayerBombs(this) - 1);
         }
         g_GameManager.AddToBombsUsed(1);
     }
@@ -1418,7 +1633,7 @@ acceptBomb:
         char message[224];
         snprintf(message, sizeof(message),
                  "player-bomb/stage6: stage=%d shot=%d mode=%d player=%.1f,%.1f target=%.1f,%.1f valid=%d",
-                 g_GameManager.currentStage, static_cast<int>(g_GameManager.shotType),
+                 g_GameManager.currentStage, static_cast<int>(PlayerTeam(this)),
                  *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xFE0),
                  this->position.x, this->position.y,
                  this->tailPosition0.x, this->tailPosition0.y,
@@ -1440,10 +1655,10 @@ acceptBomb:
 
     *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) += 6;
     if (*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) >
-        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0x8))
+        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(this)) + 0x8))
     {
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) =
-            *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0x8);
+            *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(this)) + 0x8);
     }
         goto done;
     }
@@ -1489,27 +1704,27 @@ i32 Player::FUN_0044cbf0()
                                            ? -500
                                            : -g_GameManager.globals->currentTimeOrbs / 10);
 
-            if (g_GameManager.GetLives() > 0)
+            if (PlayerLives(this) > 0)
             {
-                if (g_GameManager.GetPower() <= 16)
-                    g_GameManager.SetPower(0);
+                if (PlayerPower(this) <= 16)
+                    SetPlayerPower(this, 0);
                 else
-                    g_GameManager.AddPower(-16);
+                    AddPlayerPower(this, -16);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_BIG, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_SMALL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_SMALL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_SMALL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_SMALL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_SMALL, ITEM_STATE_UNK2);
-                if (g_GameManager.GetBombsRemaining() > 0 &&
-                    (g_GameManager.shotType == 2 || g_GameManager.shotType == 8 || g_GameManager.shotType == 9))
+                if (PlayerBombs(this) > 0 &&
+                    (PlayerTeam(this) == 2 || PlayerTeam(this) == 8 || PlayerTeam(this) == 9))
                     g_ItemManager.SpawnItem(&this->position, ITEM_BOMB, ITEM_STATE_UNK2);
                 g_Gui.flags.powerDisplayUpdateFrames = 2;
                 g_ItemManager.CancelAutoCollect();
             }
             else
             {
-                g_GameManager.SetPower(0);
+                SetPlayerPower(this, 0);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_FULL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_FULL, ITEM_STATE_UNK2);
                 g_ItemManager.SpawnItem(&this->position, ITEM_POWER_FULL, ITEM_STATE_UNK2);
@@ -1540,24 +1755,33 @@ i32 Player::FUN_0044cbf0()
         this->timer = 0;
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(this) + 0x28) = 3.0f;
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(this) + 0x2C) = 3.0f;
-        if ((g_GameManager.shotType < 4 && *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) == 0) ||
-            (g_GameManager.shotType & 1) == 0)
+        if ((PlayerTeam(this) < 4 && *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(this) + 3) == 0) ||
+            (PlayerTeam(this) & 1) == 0)
             ResolvePlayerAnmFile(this)->SetAndExecuteScriptIdx(
                 reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(this) + 0x10), 0);
         else
             ResolvePlayerAnmFile(this)->SetAndExecuteScriptIdx(
                 reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(this) + 0x10), 5);
 
-        if (g_GameManager.GetLives() <= 0)
+        if (PlayerLives(this) <= 0)
         {
+#ifdef TH08_IOS
+            if (netplay::IsActive())
+            {
+                if (IsSecondPlayer(this)) g_SecondPlayerOut = true;
+                else g_FirstPlayerOut = true;
+                g_GameManager.showRetryMenu = g_FirstPlayerOut && g_SecondPlayerOut;
+                return 0;
+            }
+#endif
             g_GameManager.showRetryMenu = 1;
         }
         else
         {
-            g_GameManager.AddLives(-1);
+            AddPlayerLives(this, -1);
             g_Gui.flags.lifeDisplayUpdateFrames = 2;
-            g_GameManager.SetBombCount((i32)*reinterpret_cast<f32 *>(
-                reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 4));
+            SetPlayerBombs(this, (i32)*reinterpret_cast<f32 *>(
+                reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(this)) + 4));
             g_Gui.flags.bombDisplayUpdateFrames = 2;
             return 1;
         }
@@ -1594,7 +1818,7 @@ void Player::FUN_0044d180()
             *reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AF4) = 240;
         }
         *reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(this) + 0xE2A68) =
-            *reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0x8);
+            *reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(this)) + 0x8);
     }
 }
 // FUNCTION: th08 0x44d2c0
@@ -1680,6 +1904,10 @@ doneTop:
 #pragma var_order(i, this)
 ChainCallbackResult Player::OnDrawHighPrio(Player *player)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(player))
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+#endif
     u32 i;
 
 #ifdef TH08_IOS
@@ -1717,7 +1945,19 @@ ChainCallbackResult Player::OnDrawHighPrio(Player *player)
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x21C) =
             g_GameManager.arcadeRegionTopLeftPos.y + *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x2B8);
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x220) = 0.1f;
-        g_AnmManager->DrawNoRotation(reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(player) + 0x10));
+        AnmVm *vm = reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(player) + 0x10);
+#ifdef TH08_IOS
+        const ZunColor originalColor = vm->color1;
+        if (netplay::IsActive() && player == &g_Player2)
+        {
+            vm->color1.r = originalColor.r * 72 / 100;
+            vm->color1.g = originalColor.g * 87 / 100;
+        }
+#endif
+        g_AnmManager->DrawNoRotation(vm);
+#ifdef TH08_IOS
+        vm->color1 = originalColor;
+#endif
     }
 
     for (i = 0; i < 4; i++)
@@ -1736,6 +1976,10 @@ ChainCallbackResult Player::OnDrawHighPrio(Player *player)
 // FUNCTION: th08 0x44d630
 ChainCallbackResult Player::OnDrawLowPrio(Player *player)
 {
+#ifdef TH08_IOS
+    if (!IsOnlinePlayerPresent(player))
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+#endif
     player->FUN_00451400();
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -1753,24 +1997,29 @@ ZunResult Player::AddedCallback(Player *player)
     if (IsResourceReloadEnabled())
     {
         loadedShtFile = NULL;
-        if (Player::LoadShtFile(&loadedShtFile, g_Player1ShtFiles[g_GameManager.shotType]) != ZUN_SUCCESS)
+        if (Player::LoadShtFile(&loadedShtFile, g_Player1ShtFiles[PlayerTeam(player)]) != ZUN_SUCCESS)
             return ZUN_ERROR;
         player->primaryShtFile = loadedShtFile;
         loadedShtFile = NULL;
-        if (Player::LoadShtFile(&loadedShtFile, g_Player2ShtFile[g_GameManager.shotType]) != ZUN_SUCCESS)
+        if (Player::LoadShtFile(&loadedShtFile, g_Player2ShtFile[PlayerTeam(player)]) != ZUN_SUCCESS)
             return ZUN_ERROR;
         player->secondaryShtFile = loadedShtFile;
-        player->anmFile =
-            g_AnmManager->PreloadAnm(5, g_PlayerAnmFilenames[g_GameManager.shotType]);
+        const int anmSlot = PlayerAnmSlot(player);
+        player->anmFile = IsSecondPlayer(player) && anmSlot == 5
+                              ? g_AnmManager->GetAnm(5)
+                              : g_AnmManager->PreloadAnm(anmSlot, g_PlayerAnmFilenames[PlayerTeam(player)]);
         if (ResolvePlayerAnmFile(player) == NULL)
             return ZUN_ERROR;
+        if (IsSecondPlayer(player))
+            SetPlayerBombs(player, static_cast<i32>(
+                *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(player)) + 4)));
     }
     else
     {
-        player->anmFile = g_AnmManager->GetAnm(5);
+        player->anmFile = g_AnmManager->GetAnm(PlayerAnmSlot(player));
     }
 
-    if (g_GameManager.shotType < 4 || (g_GameManager.shotType & 1) == 0)
+    if (PlayerTeam(player) < 4 || (PlayerTeam(player) & 1) == 0)
         ResolvePlayerAnmFile(player)->SetAndExecuteScriptIdx(
             reinterpret_cast<AnmVm *>(reinterpret_cast<u8 *>(player) + 0x10), 0);
     else
@@ -1780,22 +2029,26 @@ ZunResult Player::AddedCallback(Player *player)
     player->position.operator float *()[0] = g_GameManager.arcadeRegionSize.x / 2.0f;
     player->position.operator float *()[1] = g_GameManager.arcadeRegionSize.y - 64.0f;
     player->position.operator float *()[2] = 0.49f;
+#ifdef TH08_IOS
+    if (netplay::IsActive())
+        player->position.x += IsSecondPlayer(player) ? 16.0f : -16.0f;
+#endif
 
     for (i = 0; i < 0x180; ++i)
         reinterpret_cast<PlayerUnkStruct0x40 *>(player->playerSlotsB)[i].Reset();
 
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3D8) =
-        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0xC) / 2.0f;
+        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(player)) + 0xC) / 2.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3D4) =
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3D8);
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3DC) = 5.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3E4) =
-        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0x10) / 2.0f;
+        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(player)) + 0x10) / 2.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3E0) =
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3E4);
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3E8) = 5.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3F0) =
-        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 0x18) / 2.0f;
+        *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(player)) + 0x18) / 2.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3EC) =
         *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3F0);
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x3F4) = 5.0f;
@@ -1817,10 +2070,10 @@ ZunResult Player::AddedCallback(Player *player)
     {
         LegacyFunctionPointerSet<PlayerBombCallback>(
             player, 0x1000 + i * 4,
-            g_PlayerBombCallbackTable[g_GameManager.shotType * 2].callbacks[i]);
+            g_PlayerBombCallbackTable[PlayerTeam(player) * 2].callbacks[i]);
         LegacyFunctionPointerSet<PlayerBombCallback>(
             player, 0x1014 + i * 4,
-            g_PlayerBombCallbackTable[g_GameManager.shotType * 2 + 1].callbacks[i]);
+            g_PlayerBombCallbackTable[PlayerTeam(player) * 2 + 1].callbacks[i]);
     }
 
     *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xFDC) = 0;
@@ -1828,8 +2081,10 @@ ZunResult Player::AddedCallback(Player *player)
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x408) = 1.0f;
     *reinterpret_cast<f32 *>(reinterpret_cast<u8 *>(player) + 0x404) = 1.0f;
     *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xE2A68) =
-        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(&g_Player)) + 8);
+        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(ResolvePlayerPrimaryShtFile(player)) + 8);
 
+    if (!IsSecondPlayer(player))
+    {
     if (IsResourceReloadEnabled())
         g_AsciiManager.SetGaugeInterrupt(1);
     g_AsciiManager.FUN_00422bb0(0, 2);
@@ -1842,13 +2097,13 @@ ZunResult Player::AddedCallback(Player *player)
     g_PlayerGaugeBounds[1] = 10000;
     g_PlayerGaugeBounds[3] = 8000;
     g_PlayerGaugeBounds[5] = 2000;
-    if (g_GameManager.shotType == 3)
+    if (PlayerTeam(player) == 3)
     {
         g_PlayerGaugeBounds[0] = -5000;
         g_PlayerGaugeBounds[2] = -3000;
         g_PlayerGaugeBounds[4] = -2000;
     }
-    else if (g_GameManager.shotType == 10)
+    else if (PlayerTeam(player) == 10)
     {
         g_PlayerGaugeBounds[0] = -5000;
         g_PlayerGaugeBounds[2] = -3000;
@@ -1869,13 +2124,14 @@ ZunResult Player::AddedCallback(Player *player)
         g_PlayerGaugeBounds[2] = -8000;
         g_PlayerGaugeBounds[4] = -2001;
     }
+    }
 
     LegacyPointerSet<void>(player, 0xE2B24, NULL);
     for (i = 0; i < 16; ++i)
         *reinterpret_cast<Float3 *>(reinterpret_cast<u8 *>(player) + 0x2CC + i * 12) = player->position;
     *reinterpret_cast<u8 *>(reinterpret_cast<u8 *>(player) + 3) = 2;
 
-    if (g_GameManager.shotType > 3)
+    if (PlayerTeam(player) > 3)
     {
         option = reinterpret_cast<u8 *>(player) + 0x40C;
         for (m = 0; m < 4; ++m, option += 0x2F4)
@@ -1883,10 +2139,10 @@ ZunResult Player::AddedCallback(Player *player)
             memset(option, 0, 0x2F4);
             SetPlayerOptionCallback(
                 option, 0x2EC,
-                g_PlayerOptionUpdateCallbacks[g_GameManager.shotType].callbacks[m]);
+                g_PlayerOptionUpdateCallbacks[PlayerTeam(player)].callbacks[m]);
             SetPlayerOptionCallback(
                 option, 0x2F0,
-                g_PlayerOptionRenderCallbacks[g_GameManager.shotType].callbacks[m]);
+                g_PlayerOptionRenderCallbacks[PlayerTeam(player)].callbacks[m]);
             if (GetPlayerOptionCallback(option, 0x2EC) != NULL)
             {
                 *reinterpret_cast<i32 *>(option + 0x2C8) = 1;
@@ -1904,14 +2160,30 @@ ZunResult Player::AddedCallback(Player *player)
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xE2B2C) = 27;
     else
         *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xE2B2C) = 40;
-    *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_EnemyManager) + 0x2E10) =
-        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xE2B2C);
+    if (!IsSecondPlayer(player))
+        *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_EnemyManager) + 0x2E10) =
+            *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(player) + 0xE2B2C);
     return ZUN_SUCCESS;
 }
 
 // FUNCTION: th08 0x44dc60
 ZunResult Player::DeletedCallback(Player *player)
 {
+#ifdef TH08_IOS
+    if (IsSecondPlayer(player))
+    {
+        if (IsBulletManagerAnmReleaseRequired())
+        {
+            if (ResolvePlayerAnmFile(player) == g_AnmManager->GetAnm(25))
+                g_AnmManager->ReleaseAnm(25);
+            if (player->primaryShtFile != NULL) g_ZunMemory.Free(player->primaryShtFile);
+            if (player->secondaryShtFile != NULL) g_ZunMemory.Free(player->secondaryShtFile);
+            player->primaryShtFile = NULL;
+            player->secondaryShtFile = NULL;
+        }
+        return ZUN_SUCCESS;
+    }
+#endif
     if (IsBulletManagerAnmReleaseRequired())
     {
         g_AnmManager->ReleaseAnm(5);
@@ -1939,6 +2211,14 @@ ZunResult Player::DeletedCallback(Player *player)
 // FUNCTION: th08 0x44dd10
 void Player::CutChain()
 {
+#ifdef TH08_IOS
+    g_Chain.Cut(g_Player2.drawChainHighPrio);
+    g_Player2.drawChainHighPrio = NULL;
+    g_Chain.Cut(g_Player2.drawChainLowPrio);
+    g_Player2.drawChainLowPrio = NULL;
+    g_Chain.Cut(g_Player2.calcChain);
+    g_Player2.calcChain = NULL;
+#endif
     g_Chain.Cut(g_Player.calcChain);
     g_Player.calcChain = NULL;
     g_Chain.Cut(g_Player.drawChainHighPrio);
@@ -3298,16 +3578,16 @@ void __fastcall Player::FUN_00450f60(i32 value)
                 : reinterpret_cast<u8 *>(ResolvePlayerSecondaryShtFile(this)) + 0x38;
 
     if (*reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(this) + 0xFDC) != 0 &&
-        ((g_GameManager.shotType == 2 &&
+        ((PlayerTeam(this) == 2 &&
           (*reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) & 1) != 0) ||
-         g_GameManager.shotType == 9) &&
+         PlayerTeam(this) == 9) &&
         *reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xFF4) >= 60)
     {
         table += 8 * ((*reinterpret_cast<u32 *>(reinterpret_cast<u8 *>(this) + 0xFE0) & 2) ? 7 : 6);
     }
     else
     {
-        while (g_GameManager.GetPower() >= *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(table) + 4))
+        while (PlayerPower(this) >= *reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(table) + 4))
         {
             table += 8;
         }
@@ -3522,8 +3802,8 @@ i32 Player::FUN_00451500()
     if (reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AC4)->FUN_0040d3d0())
     {
         if (*reinterpret_cast<i32 *>(reinterpret_cast<u8 *>(&g_Player) + 0xFDC) == 0 ||
-            (g_GameManager.shotType != 1 && g_GameManager.shotType != 7 &&
-             g_GameManager.shotType != 6))
+            (PlayerTeam(this) != 1 && PlayerTeam(this) != 7 &&
+             PlayerTeam(this) != 6))
         {
             this->FUN_00450f60((i32)*reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AC4));
         }
@@ -3536,7 +3816,7 @@ i32 Player::FUN_00451500()
         *reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AC4) = -1;
     }
 
-    if ((g_GuiMessageInputCurrent & 1) != 0)
+    if ((PlayerInput(this) & 1) != 0)
     {
         if ((i32)*reinterpret_cast<ZunTimer *>(reinterpret_cast<u8 *>(this) + 0xE2AC4) < 0)
         {
@@ -3629,7 +3909,7 @@ i32 Player::FUN_00451670(Float3 *enemyPosition, Float3 *enemySize, i32 *hitAccum
 
         while (*hitAccumulator >= g_Player.damageAccumulatorThreshold)
         {
-            if (g_GameManager.GaugeIsExtremelyHuman())
+            if (PlayerGaugeAt(this, g_GameManager.youkaiGaugeHumanEffectsThreshold, false))
             {
                 if (*reinterpret_cast<i16 *>(
                         reinterpret_cast<u8 *>(LegacyPointerGet<void>(bullet, 0x480)) + 0x1E) < 0)
@@ -3717,7 +3997,7 @@ i32 Player::FUN_00451670(Float3 *enemyPosition, Float3 *enemySize, i32 *hitAccum
         }
     }
 
-    if (g_GameManager.GaugeIsExtremelyYoukai() && damage != 0)
+    if (PlayerGaugeAt(this, g_GameManager.youkaiGaugeYoukaiEffectsThreshold, true) && damage != 0)
         damage = damage * 106 / 100;
     return damage;
 }

@@ -943,6 +943,14 @@ updateBullet:
                 {
                     collisionResult = g_Player.FUN_0044a470(reinterpret_cast<Float3 *>(bullet + 0xD44),
                                                             reinterpret_cast<Float3 *>(bullet + 0xD34));
+#ifdef TH08_IOS
+                    if (IsOnlinePlayerPresent(&g_Player2))
+                    {
+                        const i32 second = g_Player2.FUN_0044a470(
+                            reinterpret_cast<Float3 *>(bullet + 0xD44), reinterpret_cast<Float3 *>(bullet + 0xD34));
+                        if (second > collisionResult) collisionResult = second;
+                    }
+#endif
                     if (collisionResult == 1)
                     {
                         *reinterpret_cast<u8 *>(bullet + 0xDBD) = 1;
@@ -966,6 +974,14 @@ updateBullet:
 lethalCollision:
                 collisionResult = g_Player.FUN_0044a230(reinterpret_cast<Float3 *>(bullet + 0xD44),
                                                         reinterpret_cast<Float3 *>(bullet + 0xD34));
+#ifdef TH08_IOS
+                if (IsOnlinePlayerPresent(&g_Player2))
+                {
+                    const i32 second = g_Player2.FUN_0044a230(
+                        reinterpret_cast<Float3 *>(bullet + 0xD44), reinterpret_cast<Float3 *>(bullet + 0xD34));
+                    if (second > collisionResult) collisionResult = second;
+                }
+#endif
                 if (collisionResult != 0 &&
                     (collisionResult != 2 || (*reinterpret_cast<u32 *>(bullet + 0xDB0) & 0x1000) == 0))
                 {

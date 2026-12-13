@@ -119,9 +119,22 @@ elseif(APPLE)
         src/modern/ios/ios_gl_legacy.cpp
         src/modern/ios/ios_localization.cpp
         src/modern/ios/ios_touch.cpp
-        src/modern/ios/ios_cheat.mm)
+        src/modern/ios/ios_cheat.mm
+        src/modern/ios/IosPractice.cpp
+        src/modern/ios/IosPracticeMenu.mm
+        src/modern/netplay/IosNetplay.cpp
+        src/modern/netplay/IosNetplayLobby.mm
+        src/modern/netplay/MultiNetProtocol.cpp
+        src/modern/netplay/MultiNetFrameSync.cpp
+        src/modern/netplay/MultiNetSession.cpp)
     set_source_files_properties(src/modern/ios/ios_cheat.mm PROPERTIES
         COMPILE_DEFINITIONS "TH08_IOS_CHEAT_OBJC=1;__OBJC_BOOL_IS_BOOL=0")
+    set_source_files_properties(src/modern/netplay/IosNetplayLobby.mm PROPERTIES
+        COMPILE_DEFINITIONS "TH08_IOS_CHEAT_OBJC=1;__OBJC_BOOL_IS_BOOL=0"
+        COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(src/modern/ios/IosPracticeMenu.mm PROPERTIES
+        COMPILE_DEFINITIONS "TH08_IOS_CHEAT_OBJC=1;__OBJC_BOOL_IS_BOOL=0"
+        COMPILE_OPTIONS "-fobjc-arc")
     add_executable(th08-modern MACOSX_BUNDLE ${TH08_GAME_SOURCES})
 else()
     message(FATAL_ERROR "The modern target currently supports Windows and Linux.")
@@ -371,7 +384,7 @@ elseif(APPLE)
         SDL2_ttf::SDL2_ttf
         "-framework OpenGLES" "-framework UIKit" "-framework Foundation"
         "-framework CoreFoundation" "-framework CoreGraphics" "-framework QuartzCore" "-framework AudioToolbox"
-        "-framework AVFoundation" "-framework CoreAudio")
+        "-framework AVFoundation" "-framework CoreAudio" "-framework MultipeerConnectivity")
     if(EXISTS "${CMAKE_SOURCE_DIR}/ios/LaunchScreen.storyboard")
         target_sources(th08-modern PRIVATE ios/LaunchScreen.storyboard)
         set_source_files_properties(ios/LaunchScreen.storyboard PROPERTIES

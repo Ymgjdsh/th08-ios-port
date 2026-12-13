@@ -4,6 +4,10 @@
 #include "EnemyManager.hpp"
 #include "Gui.hpp"
 #include "ReplayManager.hpp"
+#ifdef TH08_IOS
+#include "modern/netplay/IosNetplay.hpp"
+#include "modern/ios/IosPractice.hpp"
+#endif
 #include "ResultScreen.hpp"
 #include "i18n.hpp"
 
@@ -788,6 +792,13 @@ void ReplayManager::StopRecording()
                   dateBuffer, checksum, checksumCursor, obfuscateOffset, obfuscateCursor)
 void ReplayManager::SaveReplay(const char *replayPath, const char *replayName)
 {
+#ifdef TH08_IOS
+    // A legacy replay records a single combined input stream. Saving one for
+    // two independent players would advertise a replay that cannot reproduce
+    // either player's controls.
+    if (netplay::IsActive() || (practice::IsActive() && replayPath != NULL))
+        return;
+#endif
     ReplayManager *mgr;
     u8 *tempBuffer;
     ReplayData replayCopy;

@@ -19,6 +19,8 @@
 #include "utils.hpp"
 #ifdef TH08_IOS
 #include "modern/ios/ios_touch.hpp"
+#include "modern/ios/IosPractice.hpp"
+#include "modern/netplay/IosNetplay.hpp"
 #endif
 #include <winbase.h>
 #include <d3dx8.h>
@@ -86,6 +88,12 @@ ZunBool Supervisor::IsHUDRedrawEnabled()
 
 ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
 {
+#ifdef TH08_IOS
+    netplay::Pump();
+    u16 localNetButtons = 0;
+    const bool netInput = netplay::IsActive() && s->wantedState == SupervisorState_GameManager &&
+                          s->curState == SupervisorState_GameManager;
+#endif
     if (s->flags.receivedCloseMsg && !s->IsSubthreadRunning())
     {
         return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -104,14 +112,22 @@ ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
     g_AnmManager->screenShakeOffset.x = g_AnmManager->screenShakeOffset.y = 0.0f;
 #ifdef TH08_IOS
     modern::ios::SetPresentationShake(0.0f, 0.0f);
+    if (!netInput)
 #endif
-
-    g_AnmManager->ExecuteScriptArray(g_SupervisorLoadingVms, ARRAY_SIZE(g_SupervisorLoadingVms));
+        g_AnmManager->ExecuteScriptArray(g_SupervisorLoadingVms, ARRAY_SIZE(g_SupervisorLoadingVms));
 
     if (g_AnmManager->ServicePreloadedAnims() != ZUN_SUCCESS)
     {
         return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
     }
+
+#ifdef TH08_IOS
+    // Keep draining pending texture uploads while the simulation is waiting for a peer.
+    if (netInput && !netplay::AdvanceGameplay(Controller::GetInput(), &localNetButtons))
+        return CHAIN_CALLBACK_RESULT_BREAK;
+    if (netInput)
+        g_AnmManager->ExecuteScriptArray(g_SupervisorLoadingVms, ARRAY_SIZE(g_SupervisorLoadingVms));
+#endif
 
     if (s->unk294 != 0)
     {
@@ -135,7 +151,11 @@ ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
     if (!g_GameManager.IsUnknown())
     {
         g_LastFrameInput = g_CurFrameInput;
+#ifdef TH08_IOS
+        g_CurFrameInput = netInput ? localNetButtons : Controller::GetInput();
+#else
         g_CurFrameInput = Controller::GetInput();
+#endif
 
         g_IsEighthFrameOfHeldInput = 0;
         if (g_LastFrameInput == g_CurFrameInput)
@@ -161,7 +181,11 @@ ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
     }
     else
     {
+#ifdef TH08_IOS
+        g_CurFrameInput |= netInput ? localNetButtons : Controller::GetInput();
+#else
         g_CurFrameInput |= Controller::GetInput();
+#endif
     }
 
     if (s->wantedState != s->curState)
@@ -172,6 +196,9 @@ ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
         {
         case SupervisorState_Init:
         init_titlescreen:
+#ifdef TH08_IOS
+            practice::EndRun();
+#endif
             s->curState = SupervisorState_TitleScreen;
             g_Supervisor.d3dDevice->ResourceManagerDiscardBytes(0);
             if (TitleScreen::RegisterChain(0) != ZUN_SUCCESS)
@@ -231,12 +258,24 @@ ChainCallbackResult Supervisor::OnUpdate(Supervisor *s)
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             case SupervisorState_TitleScreen:
                 GameManager::CutChain();
-                s->curState = SupervisorState_Init;
                 ReplayManager::SaveReplay(NULL, NULL);
+#ifdef TH08_IOS
+                if (netplay::IsActive())
+                    netplay::Disconnect();
+#endif
+                s->curState = SupervisorState_Init;
 
                 goto init_titlescreen;
             case SupervisorState_ResultScreenFromGame:
                 GameManager::CutChain();
+#ifdef TH08_IOS
+                if (practice::IsActive())
+                {
+                    ReplayManager::SaveReplay(NULL, NULL);
+                    s->curState = SupervisorState_Init;
+                    goto init_titlescreen;
+                }
+#endif
                 if (ResultScreen::RegisterChain(1) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;

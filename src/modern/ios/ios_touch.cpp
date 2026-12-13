@@ -1,5 +1,7 @@
 #include "ios_touch.hpp"
 #include "ios_cheat.hpp"
+#include "IosPractice.hpp"
+#include "modern/netplay/IosNetplay.hpp"
 #include "ios_gl_legacy.hpp"
 
 #include "BulletManager.hpp"
@@ -424,6 +426,20 @@ RectGeometry SettingsButtonGeometry()
 RectGeometry PerformanceButtonGeometry()
 {
     RectGeometry result = SettingsButtonGeometry();
+    result.y += result.height * 1.22f;
+    return result;
+}
+
+RectGeometry NetplayButtonGeometry()
+{
+    RectGeometry result = PerformanceButtonGeometry();
+    result.y += result.height * 1.22f;
+    return result;
+}
+
+RectGeometry PracticeButtonGeometry()
+{
+    RectGeometry result = NetplayButtonGeometry();
     result.y += result.height * 1.22f;
     return result;
 }
@@ -1499,11 +1515,31 @@ void HandleFingerDown(const SDL_TouchFingerEvent &finger)
         return;
     }
 
+    if (practice::CanOpen() && HitRect(finger, PracticeButtonGeometry()))
+    {
+        ClearTransientTouchState();
+        practice::ShowMenu();
+        return;
+    }
+
+    if (TitleScreen::IosReadyStartMenuCursor() >= 0 && HitRect(finger, NetplayButtonGeometry()))
+    {
+        ClearTransientTouchState();
+        netplay::ShowLobby();
+        return;
+    }
+
     // Pause and retry menus keep the gameplay supervisor state. Route their
     // touches through the menu gesture mapper before Drag mode can capture
     // the finger as player movement.
     if (IsGameplayMenuOpen())
     {
+        if (practice::CanQuickRestart() && HitRect(finger, PracticeButtonGeometry()))
+        {
+            ClearTransientTouchState();
+            practice::ShowMenu();
+            return;
+        }
         if (g_menuGestureFinger >= 0)
         {
             g_menuGestureCancelled = true;
@@ -1532,7 +1568,7 @@ void HandleFingerDown(const SDL_TouchFingerEvent &finger)
         return;
     }
 
-    if (IsGameplayReady() && g_config.showDeveloperButton &&
+    if (IsGameplayReady() && !netplay::IsActive() && g_config.showDeveloperButton &&
         HitRect(finger, DeveloperButtonGeometry()))
     {
         g_developerOpen = true;
@@ -2412,10 +2448,11 @@ void ProcessEvent(const SDL_Event &event)
     {
         if (!g_appInBackground)
         {
+            netplay::OnBackground();
             g_appInBackground = true;
             g_SoundPlayer.Pause();
             g_SoundPlayer.ProcessQueues();
-            if (IsGameplayReady() && g_GameManager.isInGameMenu == 0 && !g_GameManager.showRetryMenu)
+            if (!netplay::IsActive() && IsGameplayReady() && g_GameManager.isInGameMenu == 0 && !g_GameManager.showRetryMenu)
                 g_backgroundPausePending = true;
             ClearTransientTouchState();
             g_shootLatched = false;
@@ -2428,11 +2465,12 @@ void ProcessEvent(const SDL_Event &event)
         if (g_appInBackground)
         {
             g_appInBackground = false;
-            if (!IsGameplayReady())
+            netplay::OnForeground();
+            if (netplay::IsActive() || !IsGameplayReady())
             {
                 g_SoundPlayer.UnPause();
                 g_SoundPlayer.ProcessQueues();
-                modern::LogStartup("lifecycle: foreground entered; menu audio resumed");
+                modern::LogStartup("lifecycle: foreground entered; audio resumed");
             }
             else
             {
@@ -2761,13 +2799,46 @@ void DrawVirtualControls()
             DrawActionButton(FocusGeometry(), (pressed & TH_BUTTON_FOCUS) != 0, 'S');
             DrawActionButton(MenuGeometry(), (pressed & TH_BUTTON_MENU) != 0, 'M');
         }
-        if (g_config.showDeveloperButton)
+        if (!netplay::IsActive() && g_config.showDeveloperButton)
             DrawDeveloperButton();
     }
     else if (g_Supervisor.curState == SupervisorState_TitleScreen)
     {
         DrawSettingsButton();
         DrawPerformanceButton();
+        if (TitleScreen::IosReadyStartMenuCursor() >= 0)
+        {
+            const RectGeometry button = NetplayButtonGeometry();
+            DrawRect(button, 40, 63, 83, 225);
+            const float pixel = FitTextPixel("NET", button.height * 0.105f, button.width * 0.72f);
+            DrawText("NET", button.x + button.width * 0.22f, button.y + button.height * 0.22f,
+                     pixel, 233, 241, 255, 255);
+        }
+    }
+
+    if (!g_layoutEdit && !g_settingsOpen && !g_developerOpen &&
+        (practice::CanOpen() || practice::CanQuickRestart()))
+    {
+        const RectGeometry button = PracticeButtonGeometry();
+        const char *label = "PRAC";
+        DrawRect(button, 73, 37, 83, 225);
+        DrawRectOutline(button, button.height * 0.055f, 216, 165, 228, 230);
+        const float pixel = FitTextPixel(label, button.height * 0.105f, button.width * 0.78f);
+        DrawText(label, button.x + (button.width - strlen(label) * 6.0f * pixel) * 0.5f,
+                 button.y + (button.height - pixel * 7.0f) * 0.5f, pixel, 249, 231, 255, 255);
+    }
+
+    if (netplay::IsReconnecting())
+    {
+        const float width = g_layout.drawableWidth * 0.42f;
+        const float height = g_layout.drawableHeight * 0.07f;
+        const RectGeometry banner = {(g_layout.drawableWidth - width) * 0.5f,
+            (g_layout.drawableHeight - height) * 0.5f, width, height};
+        const char *label = "RECONNECTING";
+        DrawRect(banner, 23, 41, 65, 235);
+        const float pixel = FitTextPixel(label, height * 0.10f, width * 0.84f);
+        DrawText(label, banner.x + (width - strlen(label) * 6.0f * pixel) * 0.5f,
+                 banner.y + (height - 7.0f * pixel) * 0.5f, pixel, 219, 235, 255, 255);
     }
 
     glDepthMask(depthMask);

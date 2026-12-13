@@ -292,6 +292,10 @@ struct Player
     }
 
     static ZunResult RegisterChain(u32 playerType);
+#ifdef TH08_IOS
+    static ZunResult RegisterSecondPlayerChain();
+#endif
+    static ZunResult RegisterPlayerChain(Player *player, u32 playerType);
     static ChainCallbackResult OnUpdate(Player *player);
     static ChainCallbackResult OnDrawHighPrio(Player *player);
     static ChainCallbackResult OnDrawLowPrio(Player *player);
@@ -375,5 +379,12 @@ typedef char IosPlayerSizeCheck[(sizeof(Player) == 0xE2B30) ? 1 : -1];
 #endif
 
 DIFFABLE_EXTERN(Player, g_Player);
+#ifdef TH08_IOS
+extern Player g_Player2;
+bool IsOnlinePlayerPresent(const Player *player);
+void ResetOnlinePlayersAfterContinue();
+void GrantOnlinePlayerPickup(Player *player, i32 power, i32 bombs, i32 lives);
+Player &NearestOnlinePlayer(const Float3 &position);
+#endif
 
 } /* namespace th08 */
